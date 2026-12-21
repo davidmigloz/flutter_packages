@@ -1026,78 +1026,50 @@ class RouteMatchList with Diagnosticable {
     );
   }
 
-  /// Returns a copy of this list that adopts the live objects of [live] that it
-  /// still represents.
+  /// Returns a copy of this list where each [ImperativeRouteMatch] adopts the
+  /// live match with the same [pageKey] and URI in [source].
   ///
   /// Decoding an encoded configuration (state restoration, browser
   /// back/forward, or a `refreshListenable` re-parse) cannot preserve a push
-  /// completer or the identity of an extra. Carrying over the live objects keeps
+  /// completer or the identity of its extra. Carrying over the live match keeps
   /// a re-decoded configuration equal to the one already on screen, so the
   /// no-op fast path holds, the route does not spuriously exit, and in-memory
-  /// state is preserved.
-  ///
-  /// Each [ImperativeRouteMatch] adopts the live match with the same [pageKey]
-  /// when both have the same URI and route matches and their extras encode to
-  /// the same value with [codec]. A replacement can reuse a [pageKey] with
-  /// another location or extra, and a new routing configuration can change the
-  /// routes, so these checks keep a decoded match that differs from the live
-  /// one. The extra of this list adopts the extra of [live] on the same
-  /// conditions.
+  /// state is preserved. A [pageKey] is unique per push, while the URI check
+  /// prevents a replacement that reuses a key from matching a different route.
   // TODO(loic-sharma): Remove meta library prefix.
   // https://github.com/flutter/flutter/issues/171410
   @meta.internal
-  RouteMatchList reconcileWith(RouteMatchList live, RouteMatchListCodec codec) {
+  RouteMatchList reconcileImperativeMatches(RouteMatchList source) {
     final liveMatches = <ValueKey<String>, ImperativeRouteMatch>{};
-    live.visitRouteMatches((RouteMatchBase match) {
+    source.visitRouteMatches((RouteMatchBase match) {
       if (match is ImperativeRouteMatch) {
         liveMatches[match.pageKey] = match;
       }
       return true;
     });
-    final bool adoptExtra =
-        !identical(extra, live.extra) &&
-        uri == live.uri &&
-        codec._encodesSameExtra(extra, live.extra);
-    if (liveMatches.isEmpty && !adoptExtra) {
+    if (liveMatches.isEmpty) {
       return this;
     }
-    return RouteMatchList(
-      matches: liveMatches.isEmpty ? matches : _reconcileMatches(matches, liveMatches, codec),
-      uri: uri,
-      extra: adoptExtra ? live.extra : extra,
-      error: error,
-      pathParameters: pathParameters,
-    );
+    return copyWith(matches: _reconcileMatches(matches, liveMatches));
   }
 
   static List<RouteMatchBase> _reconcileMatches(
     List<RouteMatchBase> matches,
     Map<ValueKey<String>, ImperativeRouteMatch> liveMatches,
-    RouteMatchListCodec codec,
   ) {
     return matches.map<RouteMatchBase>((RouteMatchBase match) {
       if (match is ImperativeRouteMatch) {
         final ImperativeRouteMatch? live = liveMatches[match.pageKey];
-        if (live != null && _representsSameRoute(live.matches, match.matches, codec)) {
+        if (live != null && live.matches.uri == match.matches.uri) {
           return live;
         }
         return match;
       }
       if (match is ShellRouteMatch) {
-        return match.copyWith(matches: _reconcileMatches(match.matches, liveMatches, codec));
+        return match.copyWith(matches: _reconcileMatches(match.matches, liveMatches));
       }
       return match;
     }).toList();
-  }
-
-  static bool _representsSameRoute(
-    RouteMatchList live,
-    RouteMatchList decoded,
-    RouteMatchListCodec codec,
-  ) {
-    return live.uri == decoded.uri &&
-        const ListEquality<RouteMatchBase>().equals(live.matches, decoded.matches) &&
-        codec._encodesSameExtra(live.extra, decoded.extra);
   }
 
   @override
@@ -1163,17 +1135,6 @@ class RouteMatchListCodec extends Codec<RouteMatchList, Map<Object?, Object?>> {
 
   @override
   final Converter<Map<Object?, Object?>, RouteMatchList> decoder;
-
-  bool _encodesSameExtra(Object? a, Object? b) {
-    if (identical(a, b)) {
-      return true;
-    }
-    final encoder = this.encoder as _RouteMatchListEncoder;
-    return const DeepCollectionEquality().equals(
-      encoder._encodeExtra(a, warnIfDropped: false),
-      encoder._encodeExtra(b, warnIfDropped: false),
-    );
-  }
 }
 
 class _RouteMatchListEncoder extends Converter<RouteMatchList, Map<Object?, Object?>> {
@@ -1203,19 +1164,24 @@ class _RouteMatchListEncoder extends Converter<RouteMatchList, Map<Object?, Obje
     );
   }
 
-  Map<String, Object?> _encodeExtra(Object? extra, {bool warnIfDropped = true}) {
+  Map<Object?, Object?> _toPrimitives(
+    String location,
+    Object? extra, {
+    List<Map<Object?, Object?>>? imperativeMatches,
+    String? pageKey,
+  }) {
+    Map<String, Object?> encodedExtra;
     if (configuration.extraCodec != null) {
-      return <String, Object?>{
+      encodedExtra = <String, Object?>{
         RouteMatchListCodec._codecKey: RouteMatchListCodec._customCodecName,
         RouteMatchListCodec._encodedKey: configuration.extraCodec?.encode(extra),
       };
-    }
-    String jsonEncodedExtra;
-    try {
-      jsonEncodedExtra = json.encoder.convert(extra);
-    } on JsonUnsupportedObjectError {
-      jsonEncodedExtra = json.encoder.convert(null);
-      if (warnIfDropped) {
+    } else {
+      String jsonEncodedExtra;
+      try {
+        jsonEncodedExtra = json.encoder.convert(extra);
+      } on JsonUnsupportedObjectError {
+        jsonEncodedExtra = json.encoder.convert(null);
         log(
           'An extra with complex data type ${extra.runtimeType} is provided '
           'without a codec. Consider provide a codec to GoRouter to '
@@ -1223,20 +1189,12 @@ class _RouteMatchListEncoder extends Converter<RouteMatchList, Map<Object?, Obje
           level: Level.WARNING,
         );
       }
+      encodedExtra = <String, Object?>{
+        RouteMatchListCodec._codecKey: RouteMatchListCodec._jsonCodecName,
+        RouteMatchListCodec._encodedKey: jsonEncodedExtra,
+      };
     }
-    return <String, Object?>{
-      RouteMatchListCodec._codecKey: RouteMatchListCodec._jsonCodecName,
-      RouteMatchListCodec._encodedKey: jsonEncodedExtra,
-    };
-  }
 
-  Map<Object?, Object?> _toPrimitives(
-    String location,
-    Object? extra, {
-    List<Map<Object?, Object?>>? imperativeMatches,
-    String? pageKey,
-  }) {
-    final Map<String, Object?> encodedExtra = _encodeExtra(extra);
     return <Object?, Object?>{
       RouteMatchListCodec._locationKey: location,
       RouteMatchListCodec._extraKey: encodedExtra,

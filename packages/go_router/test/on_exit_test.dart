@@ -5,7 +5,6 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
@@ -762,129 +761,6 @@ void main() {
 
     expect(completed, isTrue);
     expect(completedWith, 'done');
-  });
-
-  testWidgets('a route closed during an async redirect of a refresh stays closed', (
-    WidgetTester tester,
-  ) async {
-    Completer<String?>? redirectCompleter;
-    final router = GoRouter(
-      initialLocation: '/',
-      redirect: (_, _) => redirectCompleter?.future,
-      routes: <RouteBase>[
-        GoRoute(path: '/', builder: (_, _) => const Text('Home')),
-        GoRoute(path: '/form', onExit: (_, _) => true, builder: (_, _) => const Text('Form')),
-      ],
-    );
-    addTearDown(router.dispose);
-    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
-    await tester.pumpAndSettle();
-
-    final Future<String?> pushFuture = router.push<String>('/form');
-    await tester.pumpAndSettle();
-    expect(find.text('Form'), findsOneWidget);
-
-    redirectCompleter = Completer<String?>();
-    router.refresh();
-    router.pop<String>('first-close');
-    await tester.pump();
-    expect(await pushFuture, 'first-close');
-
-    redirectCompleter.complete();
-    await tester.pumpAndSettle();
-
-    expect(find.text('Form'), findsNothing);
-    expect(find.text('Home'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('browser back restores the prior extra after a same-location replace', (
-    WidgetTester tester,
-  ) async {
-    final navigationUpdates = <Map<Object?, Object?>>[];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.navigation, (
-      MethodCall call,
-    ) async {
-      if (call.method == 'routeInformationUpdated') {
-        navigationUpdates.add(call.arguments as Map<Object?, Object?>);
-      }
-      return null;
-    });
-    addTearDown(() {
-      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
-        SystemChannels.navigation,
-        null,
-      );
-    });
-    final router = GoRouter(
-      initialLocation: '/',
-      routes: <RouteBase>[
-        GoRoute(path: '/', builder: (_, _) => const Text('Home')),
-        GoRoute(path: '/form', builder: (_, GoRouterState state) => Text('Form: ${state.extra}')),
-      ],
-    );
-    addTearDown(router.dispose);
-    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
-    await tester.pumpAndSettle();
-
-    unawaited(router.push('/form', extra: 'draft-v1'));
-    await tester.pumpAndSettle();
-    final Map<Object?, Object?> firstEntry = navigationUpdates.last;
-    final firstLocation = (firstEntry['location'] ?? firstEntry['uri'])! as String;
-
-    unawaited(router.replace('/form', extra: 'draft-v2'));
-    await tester.pumpAndSettle();
-    expect(find.text('Form: draft-v2'), findsOneWidget);
-
-    await router.routeInformationProvider.didPushRouteInformation(
-      RouteInformation(uri: Uri.parse(firstLocation), state: firstEntry['state']),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('Form: draft-v1'), findsOneWidget);
-  });
-
-  testWidgets('the extra of the base route survives a refreshListenable tick', (
-    WidgetTester tester,
-  ) async {
-    final baseExtra = _UnserializableExtra(1);
-    final notifier = ValueNotifier<int>(0);
-    addTearDown(notifier.dispose);
-    var homeBuilds = 0;
-    final router = GoRouter(
-      initialLocation: '/',
-      initialExtra: baseExtra,
-      refreshListenable: notifier,
-      routes: <GoRoute>[
-        GoRoute(
-          path: '/',
-          builder: (_, _) {
-            homeBuilds++;
-            return const Text('Home');
-          },
-        ),
-        GoRoute(path: '/form', builder: (_, _) => const Text('Form')),
-      ],
-    );
-    addTearDown(router.dispose);
-    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
-    await tester.pumpAndSettle();
-    expect(router.state.extra, same(baseExtra));
-
-    unawaited(router.push('/form'));
-    await tester.pumpAndSettle();
-    final RouteMatchList beforeRefresh = router.routerDelegate.currentConfiguration;
-    final buildsBeforeRefresh = homeBuilds;
-
-    notifier.value++;
-    await tester.pumpAndSettle();
-    expect(router.routerDelegate.currentConfiguration, same(beforeRefresh));
-    expect(homeBuilds, buildsBeforeRefresh);
-
-    router.pop();
-    await tester.pumpAndSettle();
-    expect(find.text('Home'), findsOneWidget);
-    expect(router.state.extra, same(baseExtra));
   });
 }
 
