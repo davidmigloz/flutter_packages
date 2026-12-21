@@ -92,11 +92,11 @@ class GoRouteInformationParser extends RouteInformationParser<RouteMatchList> {
     } else if (raw is! RouteInformationState) {
       // Restoration/back-forward: decode the stored match list and treat as restore.
       // Decoding cannot preserve imperative match completers or extra identity;
-      // carry over the live matches so re-parsing the current configuration is
+      // carry over the live objects so re-parsing the current configuration is
       // a no-op instead of exiting a route or losing its in-memory state.
       final RouteMatchList decoded = _routeMatchListCodec
           .decode(raw as Map<Object?, Object?>)
-          .reconcileImperativeMatches(router.routerDelegate.currentConfiguration);
+          .reconcileWith(router.routerDelegate.currentConfiguration, _routeMatchListCodec);
       infoState = RouteInformationState.restore(base: decoded);
       incomingUri = decoded.uri;
     } else {
@@ -306,9 +306,29 @@ class GoRouteInformationParser extends RouteInformationParser<RouteMatchList> {
         if (baseRouteMatchList!.uri.toString() != newMatchList.uri.toString()) {
           return newMatchList;
         } else {
-          return baseRouteMatchList;
+          return _removeClosedImperativeMatches(baseRouteMatchList);
         }
     }
+  }
+
+  /// Removes the first pushed route that has already completed, and every
+  /// route above it.
+  ///
+  /// A restored list can adopt a live pushed route, and that route can close
+  /// while an asynchronous onEnter or redirect of the restore is in progress.
+  /// Restoring it would show a closed route again, and closing it a second time
+  /// would complete its completer twice.
+  static RouteMatchList _removeClosedImperativeMatches(RouteMatchList matchList) {
+    ImperativeRouteMatch? closed;
+    matchList.visitRouteMatches((RouteMatchBase match) {
+      if (match is ImperativeRouteMatch && match.completer.isCompleted) {
+        closed = match;
+        return false;
+      }
+      return true;
+    });
+    final closedMatch = closed;
+    return closedMatch == null ? matchList : matchList.remove(closedMatch);
   }
 
   /// Returns a unique [ValueKey<String>] for a new route.

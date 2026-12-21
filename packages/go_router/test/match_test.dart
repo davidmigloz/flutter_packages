@@ -6,7 +6,10 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:go_router/src/match.dart';
 import 'package:material_ui/material_ui.dart';
+
+import 'test_helpers.dart';
 
 void main() {
   group('RouteMatch', () {
@@ -180,6 +183,36 @@ void main() {
     final completer1 = Completer<void>();
     final completer2 = Completer<void>();
 
+    final codec = RouteMatchListCodec(
+      createRouteConfiguration(
+        routes: <RouteBase>[GoRoute(path: '/', builder: (_, _) => const Text('hi'))],
+        navigatorKey: GlobalKey<NavigatorState>(),
+        topRedirect: (_, _) => null,
+        redirectLimit: 5,
+      ),
+    );
+
+    RouteMatchList withExtra(RouteMatchList matchList, Object? extra) {
+      return RouteMatchList(
+        matches: matchList.matches,
+        uri: matchList.uri,
+        extra: extra,
+        pathParameters: matchList.pathParameters,
+      );
+    }
+
+    RouteMatchList pushed(RouteMatchList matchList, Completer<void> completer, {Object? extra}) {
+      return RouteMatchList(
+        matches: <RouteMatchBase>[
+          matchList1.matches.first,
+          ImperativeRouteMatch(pageKey: key1, matches: matchList, completer: completer),
+        ],
+        uri: Uri.parse('/'),
+        extra: extra,
+        pathParameters: const <String, String>{},
+      );
+    }
+
     test('can equal and has', () async {
       var match1 = ImperativeRouteMatch(pageKey: key1, matches: matchList1, completer: completer1);
       var match2 = ImperativeRouteMatch(pageKey: key1, matches: matchList1, completer: completer1);
@@ -335,7 +368,7 @@ void main() {
       expect(equivalentPushedNestedMatch.navigatorKey, pushedNestedMatch.navigatorKey);
     });
 
-    test('reconcileImperativeMatches adopts the live match by pageKey and URI', () async {
+    test('reconcileWith adopts the live match whose extra encodes to the same value', () async {
       final liveExtra = Object();
       final decodedExtra = Object();
       final liveMatchList = RouteMatchList(
@@ -368,13 +401,13 @@ void main() {
       );
 
       expect(decoded == live, isFalse);
-      final RouteMatchList reconciled = decoded.reconcileImperativeMatches(live);
+      final RouteMatchList reconciled = decoded.reconcileWith(live, codec);
       expect(reconciled == live, isTrue);
       expect(reconciled.matches.last, same(live.matches.last));
       expect((reconciled.matches.last as ImperativeRouteMatch).matches.extra, same(liveExtra));
     });
 
-    test('reconcileImperativeMatches keeps decoded match when no live match exists', () async {
+    test('reconcileWith keeps the decoded match when no live match exists', () async {
       final decoded = RouteMatchList(
         matches: <RouteMatchBase>[
           matchList1.matches.first,
@@ -383,11 +416,11 @@ void main() {
         uri: Uri.parse('/'),
         pathParameters: const <String, String>{},
       );
-      final RouteMatchList reconciled = decoded.reconcileImperativeMatches(RouteMatchList.empty);
+      final RouteMatchList reconciled = decoded.reconcileWith(RouteMatchList.empty, codec);
       expect(reconciled.matches.last, same(decoded.matches.last));
     });
 
-    test('reconcileImperativeMatches keeps decoded match when URI differs', () async {
+    test('reconcileWith keeps the decoded match when the URI differs', () async {
       final live = RouteMatchList(
         matches: <RouteMatchBase>[
           matchList1.matches.first,
@@ -405,8 +438,54 @@ void main() {
         pathParameters: const <String, String>{},
       );
 
-      final RouteMatchList reconciled = decoded.reconcileImperativeMatches(live);
+      final RouteMatchList reconciled = decoded.reconcileWith(live, codec);
       expect(reconciled.matches.last, same(decoded.matches.last));
+    });
+
+    test('reconcileWith keeps the decoded match when the extra encodes differently', () {
+      final RouteMatchList live = pushed(withExtra(matchList1, 'draft-v2'), completer1);
+      final RouteMatchList decoded = pushed(withExtra(matchList1, 'draft-v1'), completer2);
+
+      final RouteMatchList reconciled = decoded.reconcileWith(live, codec);
+      expect(reconciled.matches.last, same(decoded.matches.last));
+    });
+
+    test('reconcileWith keeps the decoded match when the routes differ', () {
+      final newRouteMatchList = RouteMatchList(
+        matches: <RouteMatch>[
+          RouteMatch(
+            route: GoRoute(path: '/', builder: (_, _) => const Text('new')),
+            matchedLocation: '/',
+            pageKey: const ValueKey<String>('dummy'),
+          ),
+        ],
+        uri: Uri.parse('/'),
+        pathParameters: const <String, String>{},
+      );
+      final RouteMatchList live = pushed(matchList1, completer1);
+      final RouteMatchList decoded = pushed(newRouteMatchList, completer2);
+
+      final RouteMatchList reconciled = decoded.reconcileWith(live, codec);
+      expect(reconciled.matches.last, same(decoded.matches.last));
+    });
+
+    test('reconcileWith adopts the live extra of the list', () {
+      final liveExtra = <String, Object?>{'id': 42};
+      final RouteMatchList live = withExtra(matchList1, liveExtra);
+      final RouteMatchList decoded = withExtra(matchList1, <String, Object?>{'id': 42});
+
+      final RouteMatchList reconciled = decoded.reconcileWith(live, codec);
+      expect(reconciled.extra, same(liveExtra));
+      expect(reconciled == live, isTrue);
+    });
+
+    test('reconcileWith keeps the decoded extra of the list when it encodes differently', () {
+      final RouteMatchList live = withExtra(matchList1, <String, Object?>{'id': 42});
+      final decodedExtra = <String, Object?>{'id': 43};
+      final RouteMatchList decoded = withExtra(matchList1, decodedExtra);
+
+      final RouteMatchList reconciled = decoded.reconcileWith(live, codec);
+      expect(reconciled.extra, same(decodedExtra));
     });
   });
 }
