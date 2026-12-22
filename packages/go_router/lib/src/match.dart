@@ -478,11 +478,15 @@ class ShellRouteMatch extends RouteMatchBase {
 /// The route match that represent route pushed through [GoRouter.push].
 class ImperativeRouteMatch extends RouteMatch {
   /// Constructor for [ImperativeRouteMatch].
-  ImperativeRouteMatch({required super.pageKey, required this.matches, required this.completer})
-    : super(
-        route: _getsLastRouteFromMatches(matches),
-        matchedLocation: _getsMatchedLocationFromMatches(matches),
-      );
+  ImperativeRouteMatch({
+    required super.pageKey,
+    required this.matches,
+    required this.completer,
+    @meta.internal this.isDecoded = false,
+  }) : super(
+         route: _getsLastRouteFromMatches(matches),
+         matchedLocation: _getsMatchedLocationFromMatches(matches),
+       );
 
   static GoRoute _getsLastRouteFromMatches(RouteMatchList matchList) {
     if (matchList.isError) {
@@ -503,6 +507,13 @@ class ImperativeRouteMatch extends RouteMatch {
 
   /// The completer for the future returned by [GoRouter.push].
   final Completer<Object?> completer;
+
+  /// Whether this match comes from an encoded state, so that no caller of
+  /// [GoRouter.push] waits for its [completer].
+  // TODO(loic-sharma): Remove meta library prefix.
+  // https://github.com/flutter/flutter/issues/171410
+  @meta.internal
+  final bool isDecoded;
 
   /// Called when the corresponding [Route] associated with this route match is
   /// completed.
@@ -971,6 +982,51 @@ class RouteMatchList with Diagnosticable {
     return true;
   }
 
+  /// Returns this list with the completer of the live match in `live` for each
+  /// decoded [ImperativeRouteMatch] that shows the same pushed page.
+  ///
+  /// Without it, a page that stays on screen during a browser navigation would
+  /// exit, and its push future would never complete. [GoRouter.replace] reuses
+  /// the page key, so the location must be the same too.
+  // TODO(loic-sharma): Remove meta library prefix.
+  // https://github.com/flutter/flutter/issues/171410
+  @meta.internal
+  RouteMatchList withLiveCompleters(RouteMatchList live) {
+    final liveMatches = <ValueKey<String>, ImperativeRouteMatch>{};
+    live.visitRouteMatches((RouteMatchBase match) {
+      if (match is ImperativeRouteMatch) {
+        liveMatches[match.pageKey] = match;
+      }
+      return true;
+    });
+    return liveMatches.isEmpty
+        ? this
+        : copyWith(matches: _adoptLiveCompleters(matches, liveMatches));
+  }
+
+  static List<RouteMatchBase> _adoptLiveCompleters(
+    List<RouteMatchBase> matches,
+    Map<ValueKey<String>, ImperativeRouteMatch> liveMatches,
+  ) {
+    return matches.map<RouteMatchBase>((RouteMatchBase match) {
+      if (match is ShellRouteMatch) {
+        return match.copyWith(matches: _adoptLiveCompleters(match.matches, liveMatches));
+      }
+      if (match is! ImperativeRouteMatch || !match.isDecoded) {
+        return match;
+      }
+      final ImperativeRouteMatch? live = liveMatches[match.pageKey];
+      if (live == null || live.matches.uri != match.matches.uri) {
+        return match;
+      }
+      return ImperativeRouteMatch(
+        pageKey: match.pageKey,
+        matches: match.matches,
+        completer: live.completer,
+      );
+    }).toList();
+  }
+
   /// Returns this list without each [ImperativeRouteMatch] whose push future has
   /// already completed.
   // TODO(loic-sharma): Remove meta library prefix.
@@ -1179,11 +1235,13 @@ class _RouteMatchListDecoder extends Converter<Map<Object?, Object?>, RouteMatch
         final imperativeMatch = ImperativeRouteMatch(
           pageKey: pageKey,
           // The push future cannot be serialized, so decoding mints a new
-          // completer. A refresh does not decode, so it keeps the live one.
+          // completer. A refresh does not decode, so it keeps the live one. The
+          // delegate swaps in the live one for a page that stays on screen.
           // TODO(chunhtai): Figure out a way to preserve future.
           // https://github.com/flutter/flutter/issues/128122.
           completer: Completer<Object?>(),
           matches: imperativeMatchList,
+          isDecoded: true,
         );
         matchList = matchList.push(imperativeMatch);
       }

@@ -224,7 +224,8 @@ class GoRouterDelegate extends RouterDelegate<RouteMatchList> with ChangeNotifie
   // This class avoids using async to make sure the route is processed
   // synchronously if possible.
   @override
-  Future<void> setNewRoutePath(RouteMatchList configuration) {
+  Future<void> setNewRoutePath(RouteMatchList newConfiguration) {
+    final RouteMatchList configuration = newConfiguration.withLiveCompleters(currentConfiguration);
     if (currentConfiguration == configuration) {
       return SynchronousFuture<void>(null);
     }
@@ -270,7 +271,9 @@ class GoRouterDelegate extends RouterDelegate<RouteMatchList> with ChangeNotifie
             return SynchronousFuture<void>(null);
           }
           // A pushed route can close while an asynchronous onExit is in progress.
-          return _setCurrentConfiguration(configuration.withoutClosedMatches());
+          return _setCurrentConfiguration(
+            newConfiguration.withLiveCompleters(currentConfiguration).withoutClosedMatches(),
+          );
         });
       }
     }

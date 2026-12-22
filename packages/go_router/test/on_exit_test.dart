@@ -1570,6 +1570,84 @@ void main() {
     expect(find.text('Form'), findsNothing);
   });
 
+  for (final inShell in <bool>[false, true]) {
+    testWidgets('browser back keeps the pushed route below the top one (in a shell: $inShell)', (
+      WidgetTester tester,
+    ) async {
+      final List<Map<Object?, Object?>> navigationUpdates = _recordNavigationUpdates(tester);
+      var formExits = 0;
+      final routes = <RouteBase>[
+        GoRoute(path: '/', builder: (_, _) => const Text('Home')),
+        GoRoute(
+          path: '/form',
+          builder: (_, _) => const Text('Form'),
+          onExit: (_, _) {
+            formExits++;
+            return true;
+          },
+        ),
+        GoRoute(path: '/details', builder: (_, _) => const Text('Details')),
+      ];
+      final router = GoRouter(
+        routes: inShell
+            ? <RouteBase>[ShellRoute(builder: (_, _, Widget child) => child, routes: routes)]
+            : routes,
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+      String? formResult;
+      unawaited(router.push<String>('/form').then((String? value) => formResult = value));
+      await tester.pumpAndSettle();
+      final Map<Object?, Object?> formEntry = navigationUpdates.last;
+      unawaited(router.push('/details'));
+      await tester.pumpAndSettle();
+      expect(find.text('Details'), findsOneWidget);
+
+      await _reportBrowserNavigation(router, formEntry);
+      await tester.pumpAndSettle();
+      expect(find.text('Form'), findsOneWidget);
+      expect(formExits, 0);
+
+      router.pop('saved');
+      await tester.pumpAndSettle();
+      expect(find.text('Home'), findsOneWidget);
+      expect(formExits, 1);
+      expect(formResult, 'saved');
+    });
+  }
+
+  testWidgets('browser back to a replaced route does not complete the replacement', (
+    WidgetTester tester,
+  ) async {
+    final List<Map<Object?, Object?>> navigationUpdates = _recordNavigationUpdates(tester);
+    final router = GoRouter(
+      routes: <RouteBase>[
+        GoRoute(path: '/', builder: (_, _) => const Text('Home')),
+        GoRoute(path: '/a', builder: (_, _) => const Text('A')),
+        GoRoute(path: '/b', builder: (_, _) => const Text('B')),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(MaterialApp.router(routerConfig: router));
+    unawaited(router.push('/a'));
+    await tester.pumpAndSettle();
+    final Map<Object?, Object?> entry = navigationUpdates.last;
+    String? replacementResult;
+    unawaited(router.replace<String>('/b').then((String? value) => replacementResult = value));
+    await tester.pumpAndSettle();
+    expect(find.text('B'), findsOneWidget);
+
+    await _reportBrowserNavigation(router, entry);
+    await tester.pumpAndSettle();
+    expect(find.text('A'), findsOneWidget);
+    router.pop('closed a');
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Home'), findsOneWidget);
+    expect(replacementResult, isNull);
+  });
+
   testWidgets('onExit is not called on a refresh after a browser navigation', (
     WidgetTester tester,
   ) async {
@@ -1599,7 +1677,7 @@ void main() {
     await _reportBrowserNavigation(router, entry);
     await tester.pumpAndSettle();
     expect(find.text('A'), findsOneWidget);
-    exits = 0;
+    expect(exits, 0);
 
     router.refresh();
     await tester.pumpAndSettle();
