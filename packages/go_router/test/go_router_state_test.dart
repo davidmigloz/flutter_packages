@@ -596,6 +596,30 @@ void main() {
       expect(router.state.fullPath, '/a/b/:id');
     });
 
+    testWidgets('a parent route in a StatefulShellRoute branch keeps its own full path', (
+      WidgetTester tester,
+    ) async {
+      final routes = <RouteBase>[
+        StatefulShellRoute.indexedStack(
+          builder: (_, _, StatefulNavigationShell shell) => shell,
+          branches: <StatefulShellBranch>[
+            StatefulShellBranch(initialLocation: '/family/f1', routes: familyRoutes()),
+            StatefulShellBranch(
+              routes: <RouteBase>[GoRoute(path: '/other', pageBuilder: capturePage('other'))],
+            ),
+          ],
+        ),
+      ];
+      final GoRouter router = await createRouter(routes, tester, initialLocation: '/other');
+
+      router.go('/family/f2/person/p1');
+      await tester.pumpAndSettle();
+
+      expect(states['other']!.fullPath, '/other');
+      expect(states['family']!.fullPath, '/family/:fid');
+      expect(states['person']!.fullPath, '/family/:fid/person/:pid');
+    });
+
     testWidgets('a pushed page and the page beneath it keep their own full path', (
       WidgetTester tester,
     ) async {
